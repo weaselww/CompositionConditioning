@@ -1,0 +1,192 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Composition Conditioning Pad check</title>
+<script type="importmap">
+{"imports":{"/scripts/app.js":"data:text/javascript,export const app={registerExtension(e){window.extension=e}}"}}
+</script>
+<div id="pad" style="width:380px;height:600px"></div>
+<output>Running…</output>
+<script type="module">
+import "./js/pad.js";
+const drawing = { name: "drawing", value: "" };
+class Node {
+  widgets = [drawing];
+  size = [380, 600];
+  setSize() {}
+  setDirtyCanvas() {}
+  addDOMWidget(name, type, element) { document.querySelector("#pad").append(element); }
+}
+window.extension.beforeRegisterNodeDef(Node, { name: "RuleOfThirdsPad" });
+const node = new Node();
+node.onNodeCreated();
+const view = document.querySelector("canvas");
+view.setPointerCapture = () => {}; // Synthetic events have no native pointer.
+const button = name => document.querySelector(`button[title^="${name}"]`);
+const tool = name => button(name).click();
+function drag(x, y, endX, endY, options = {}) {
+  const r = view.getBoundingClientRect(), scale = Math.min(r.width / view.width, r.height / view.height);
+  for (const [type, a, b] of [["pointerdown", x, y], ["pointermove", endX, endY], ["pointerup", endX, endY]]) {
+    view.dispatchEvent(new PointerEvent(type, { isPrimary: true, ...options,
+      clientX: r.left + r.width / 2 + (a - view.width / 2) * scale,
+      clientY: r.top + r.height / 2 + (b - view.height / 2) * scale }));
+  }
+}
+const result = document.querySelector("output");
+function check(ok, message) {
+  if (!ok) throw Error(result.textContent = message);
+}
+check(button("Target").ariaPressed === "false", "Start on sketch");
+tool("Target");
+drag(50, 50, 60, 60);
+const mask = JSON.parse(drawing.value).mask;
+tool("Target");
+tool("Rectangle");
+drag(10, 10, 270, 250);
+tool("Linear gradient");
+tool("red");
+document.querySelector("select").value = "area";
+drag(40, 100, 240, 100);
+const linear = drawing.value;
+const pixel = (x, y) => view.getContext("2d").getImageData(x, y, 1, 1).data;
+check(pixel(30, 120)[2] + 100 < pixel(250, 120)[2], "Linear fade");
+check(pixel(250, 350)[0] === 128, "Area leaked outside the rectangle");
+tool("Radial gradient");
+tool("sky");
+document.querySelector("select").value = "canvas";
+drag(140, 400, 220, 400);
+check(pixel(140, 400)[2] > 200 && pixel(140, 300)[2] === 128, "Radial fade");
+check(mask && JSON.parse(drawing.value).mask === mask, "Subject changed");
+tool("Move");
+const r = view.getBoundingClientRect();
+view.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, clientX: r.left + r.width / 2, clientY: r.top + r.height * .78 }));
+check(JSON.parse(drawing.value).layers.at(-1).opacity === 95, "Wheel opacity");
+tool("Undo");
+tool("Undo");
+check(drawing.value === linear, "Undo");
+await node.pad.load();
+tool("Clear layer");
+tool("Circle");
+drag(4, 300, 44, 300);
+tool("Move");
+drag(10, 300, 150, 300);
+check(pixel(120, 300)[2] > 200, "Clipped circle");
+tool("Rotate");
+document.querySelector('button[title^="Click here"]').click();
+drag(144, 400, 144, 400);
+drag(144, 300, 244, 400);
+check(pixel(244, 400)[2] > 200 && pixel(144, 300)[2] === 128, "Custom pivot");
+tool("Delete shape");
+drag(244, 400, 244, 400);
+check(!JSON.parse(drawing.value).paint && JSON.parse(drawing.value).mask === mask, "Delete shape");
+tool("Target");
+tool("Paint");
+drag(220, 350, 220, 422);
+const count = () => document.querySelector('[role="status"]').textContent;
+check(count().startsWith("2 targets") && pixel(55, 55)[1] > 240 && pixel(220, 386)[1] > 240, "Two target crosses");
+await node.pad.load();
+check(count().startsWith("2 targets"), "Reload targets");
+tool("Move");
+drag(220, 386, 180, 386);
+check(pixel(180, 386)[1] > 240 && pixel(55, 55)[1] > 240 && pixel(220, 386)[0] === 128, "Move one target");
+tool("Paint");
+drag(55, 55, 180, 386);
+check(count().startsWith("1 target"), "Touching marks merge");
+tool("Undo");
+await node.pad.load();
+tool("Delete shape");
+drag(180, 386, 180, 386);
+check(count().startsWith("1 target") && pixel(55, 55)[1] > 240, "Delete only one target");
+tool("Clear layer");
+tool("Circle");
+drag(60, 100, 92, 100);
+tool("Ellipse");
+drag(195, 220, 165, 140);
+check(count().startsWith("2 targets") && !JSON.parse(drawing.value).paint, "Circle and ellipse targets");
+check(pixel(60, 125)[0] > 170 && pixel(195, 290)[0] > 170 && pixel(225, 290)[0] === 128, "Filled shapes");
+const shapes = JSON.parse(drawing.value).mask;
+drag(110, 380, 110, 480);
+check(JSON.parse(drawing.value).mask === shapes, "Zero-width ellipse");
+tool("Target");
+check(button("Ellipse").ariaPressed === "true", "Keep tool when toggling Target");
+drag(195, 220, 235, 320);
+const sketch = JSON.parse(drawing.value);
+check(sketch.mask === shapes && sketch.layers[0].disc.ry > 2 * sketch.layers[0].disc.rx, "Independent sketch ellipse");
+await node.pad.load();
+tool("Move");
+drag(195, 220, 90, 370);
+check(JSON.parse(drawing.value).mask === shapes && pixel(90, 430)[2] > 180, "Move sketch under target");
+tool("Target");
+tool("Ellipse");
+drag(195, 220, 228, 308, { button: 2 });
+check(count().startsWith("1 target") && pixel(195, 220)[0] === 128, "Erase only the target ellipse");
+tool("Rectangle");
+drag(140, 50, 200, 100);
+tool("Line");
+drag(160, 165, 230, 165);
+tool("Fill");
+drag(90, 370, 90, 370);
+check(count().startsWith("4 targets"), "Target rectangle, line and fill");
+const saved = JSON.parse(drawing.value).paint;
+tool("Clear layer");
+check(!JSON.parse(drawing.value).mask && JSON.parse(drawing.value).paint === saved, "Clear only targets");
+tool("Undo");
+await node.pad.load();
+check(count().startsWith("4 targets"), "Restore shapes after undo");
+tool("Clear layer");
+tool("Ellipse");
+drag(140, 180, 170, 260);
+tool("Rotate");
+[...document.querySelectorAll("button")].find(b => b.textContent === "Center").click();
+drag(140, 130, 190, 180, { shiftKey: true });
+check(pixel(205, 180)[0] > 170 && pixel(140, 245)[0] === 128, "Rotate target ellipse");
+tool("Ellipse");
+drag(140, 370, 164, 402, { shiftKey: true });
+check(pixel(174, 370)[0] > 170 && pixel(140, 404)[0] > 170, "Shift makes a circle");
+tool("Clear layer");
+tool("Target");
+tool("Clear layer");
+tool("Target");
+tool("Circle");
+drag(4, 300, 44, 300);
+const clipped = drawing.value;
+check(JSON.parse(clipped).fullMask, "Save off-pad target pixels");
+await node.pad.load();
+tool("Move");
+drag(10, 300, 150, 300);
+check(pixel(120, 300)[0] > 180 && pixel(176, 300)[0] > 180 && pixel(100, 300)[0] === 128, "Restore clipped target circle");
+check(!JSON.parse(drawing.value).fullMask, "No extra mask for an in-frame target");
+tool("Undo");
+await node.pad.load();
+check(drawing.value === clipped, "Undo off-pad move");
+tool("Mirror");
+drag(278, 300, 138, 300);
+check(pixel(170, 300)[0] > 180 && pixel(144, 300)[1] > 240, "Mirrored target circle");
+tool("Ellipse");
+drag(80, 110, 108, 183);
+tool("Move");
+drag(80, 110, 80, 8);
+await node.pad.load();
+drag(80, 8, 80, 110);
+check(pixel(80, 45)[0] > 180 && pixel(80, 175)[0] > 180 && count().startsWith("2 targets"), "Restore target ellipse after moving outside");
+tool("Clear layer");
+tool("Rectangle");
+drag(210, 390, 320, 540);
+tool("Move");
+drag(240, 450, 110, 270);
+check(pixel(180, 350)[0] > 180 && pixel(195, 370)[0] === 128, "Restore two clipped rectangle edges");
+tool("Clear layer");
+tool("Paint");
+drag(132, 504, 162, 504);
+tool("Move");
+drag(140, 504, 140, 290);
+check(pixel(140, 306)[0] > 180, "Recover brush edge");
+tool("Clear layer");
+tool("Ellipse");
+drag(12, 180, 60, 200);
+tool("Rotate");
+drag(42, 180, 12, 210, { shiftKey: true });
+tool("Move");
+drag(12, 180, 140, 180);
+check(pixel(140, 140)[0] > 180 && pixel(140, 220)[0] > 180 && pixel(165, 180)[0] === 128, "Rotate around the unclipped center");
+result.textContent = "ok";
+</script>
